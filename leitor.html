@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QRLeitura">
+<meta name="theme-color" content="#0d0d11">
+<title>QRLeitura — Autenticação</title>
+<link rel="manifest" href="manifest.json">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0d0d11;--surface:#16161e;--s2:#1e1e28;
+  --border:rgba(255,255,255,.08);--border2:rgba(255,255,255,.14);
+  --ink:#f0f0f5;--ink2:rgba(240,240,245,.5);--ink3:rgba(240,240,245,.3);
+  --teal:#22d3a5;--tg:rgba(34,211,165,.13);
+  --purple:#818cf8;--pg:rgba(129,140,248,.13);
+  --red:#f87171;--rg:rgba(248,113,113,.13);
+  --amber:#fbbf24;--ag:rgba(251,191,36,.1);
+  --r:16px;--rsm:12px;
+  --sat:env(safe-area-inset-top,0px);
+  --sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{min-height:100%;background:var(--bg)}
+body{font-family:'Outfit',sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;min-height:100vh;padding-top:var(--sat)}
+
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:14px 20px 12px;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:50;flex-shrink:0}
+.logo{font-size:19px;font-weight:800;letter-spacing:-.3px}
+.logo span{color:var(--teal);font-weight:300}
+.db-pill{display:flex;align-items:center;gap:6px;padding:5px 12px;border-radius:20px;background:var(--s2);border:1px solid var(--border2);font-size:11px;font-weight:700;color:var(--ink2)}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--teal);box-shadow:0 0 8px var(--teal);animation:blink 2s infinite;flex-shrink:0}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+.db-n{color:var(--teal)}
+
+.tabs{display:flex;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:49px;z-index:40}
+.tab-btn{flex:1;padding:12px 8px;text-align:center;font-size:12px;font-weight:700;color:var(--ink3);border:none;background:transparent;cursor:pointer;border-bottom:2px solid transparent;transition:all .2s;font-family:inherit;display:flex;flex-direction:column;align-items:center;gap:3px}
+.tab-btn .tic{font-size:18px}
+.tab-btn.active{color:var(--teal);border-bottom-color:var(--teal)}
+.tab-btn:hover:not(.active){color:var(--ink2)}
+
+.page{display:none;flex-direction:column;flex:1}
+.page.active{display:flex}
+
+/* ═══ CÂMERA ═══ */
+.cam-outer{position:relative;width:100%;background:#000;flex-shrink:0;overflow:hidden}
+/* Aspect ratio 4:3 no mobile, altura fixa no PC */
+@media(max-width:640px){.cam-outer::before{content:'';display:block;padding-top:75%}}
+@media(min-width:641px){.cam-outer{height:360px}}
+#cam-video{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;display:none}
+
+/* Canvas OCULTO mas com tamanho real — o CSS não define dimensão,
+   o JS define canvas.width/height com os pixels reais do vídeo */
+#cam-canvas{
+  position:fixed;
+  top:-200vh;left:-200vw;   /* bem fora da tela, sem afetar layout */
+  pointer-events:none;
+  visibility:hidden;
+}
+
+.cam-idle{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#000}
+.cam-idle .big{font-size:56px;line-height:1}
+.cam-idle p{font-size:13px;color:rgba(255,255,255,.4);text-align:center;line-height:1.6;padding:0 24px}
+.cam-idle strong{color:var(--teal)}
+
+.scan-frame{position:absolute;inset:0;pointer-events:none;display:none}
+.scan-frame.on{display:block}
+.corner{position:absolute;width:32px;height:32px;border-style:solid;border-color:var(--teal)}
+.c-tl{top:16%;left:16%;border-width:3px 0 0 3px;border-radius:5px 0 0 0}
+.c-tr{top:16%;right:16%;border-width:3px 3px 0 0;border-radius:0 5px 0 0}
+.c-bl{bottom:16%;left:16%;border-width:0 0 3px 3px;border-radius:0 0 0 5px}
+.c-br{bottom:16%;right:16%;border-width:0 3px 3px 0;border-radius:0 0 5px 0}
+.scan-line{position:absolute;left:16%;right:16%;height:2px;background:linear-gradient(90deg,transparent,var(--teal),transparent);box-shadow:0 0 8px var(--teal);animation:sweep 2.2s ease-in-out infinite}
+@keyframes sweep{0%{top:16%;opacity:1}50%{opacity:.4}100%{top:84%;opacity:1}}
+
+.flash{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .1s}
+.flash.ok-f{background:rgba(34,211,165,.25)}
+.flash.err-f{background:rgba(248,113,113,.25)}
+.flash.on{opacity:1}
+
+/* Tag de modo de leitura */
+.mode-tag{position:absolute;top:8px;left:8px;background:rgba(0,0,0,.6);color:rgba(255,255,255,.7);font-size:10px;font-family:monospace;padding:3px 7px;border-radius:6px;pointer-events:none}
+
+.cam-ctrl{padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center;flex-shrink:0}
+.cbtn{display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 16px;border-radius:var(--rsm);font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;border:none;transition:all .15s}
+.cbtn:active{transform:scale(.95)}
+.cbtn.prim{background:var(--teal);color:#0d0d11;flex:1}
+.cbtn.prim:hover{background:#1bbf94}
+.cbtn.prim:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.cbtn.sec{background:var(--s2);color:var(--ink2);border:1px solid var(--border2);min-width:48px}
+.cbtn.sec:hover{color:var(--ink)}
+
+.cam-status{padding:7px 16px;font-size:12px;color:var(--ink3);text-align:center;background:var(--s2);border-bottom:1px solid var(--border);flex-shrink:0}
+.err-msg{margin:10px 14px;padding:12px 14px;background:var(--rg);border-radius:var(--rsm);border:1px solid rgba(248,113,113,.2);font-size:13px;color:var(--red);line-height:1.6;display:none;white-space:pre-line}
+.err-msg.on{display:block}
+
+.srch-wrap{padding:12px 14px;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0}
+.srch-row{display:flex;gap:8px}
+.srch-row input{flex:1;background:var(--s2);border:1.5px solid var(--border2);border-radius:var(--rsm);padding:12px 14px;font-family:inherit;font-size:15px;color:var(--ink);outline:none}
+.srch-row input:focus{border-color:var(--teal);background:#1a1a24}
+.srch-row input::placeholder{color:var(--ink3)}
+.srch-btn{background:var(--teal);color:#0d0d11;border:none;border-radius:var(--rsm);padding:12px 20px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0}
+.srch-btn:hover{background:#1bbf94}
+.srch-btn:active{transform:scale(.96)}
+
+.res-wrap{padding:14px;flex:1}
+.res-card{border-radius:var(--r);overflow:hidden;border:1px solid var(--border);background:var(--surface);opacity:0;transform:translateY(8px);transition:opacity .3s ease,transform .3s cubic-bezier(.34,1.4,.64,1)}
+.res-card.show{opacity:1;transform:translateY(0)}
+.res-card.ok{border-color:rgba(34,211,165,.35)}
+.res-card.err{border-color:rgba(248,113,113,.35)}
+.res-card.warn{border-color:rgba(251,191,36,.35)}
+
+.res-hero{padding:20px 18px;display:flex;align-items:center;gap:14px;position:relative;overflow:hidden}
+.res-hero::before{content:'';position:absolute;inset:0;opacity:.06}
+.ok .res-hero::before{background:radial-gradient(circle at 0 50%,var(--teal),transparent 60%)}
+.err .res-hero::before{background:radial-gradient(circle at 0 50%,var(--red),transparent 60%)}
+.warn .res-hero::before{background:radial-gradient(circle at 0 50%,var(--amber),transparent 60%)}
+.res-icon{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;position:relative;font-weight:900}
+.ok .res-icon{background:var(--tg);color:var(--teal)}
+.err .res-icon{background:var(--rg);color:var(--red)}
+.warn .res-icon{background:var(--ag);color:var(--amber)}
+.res-name{font-size:20px;font-weight:800;line-height:1.15;position:relative}
+.res-sub{font-size:12px;color:var(--ink2);margin-top:3px;position:relative}
+.auth-tag{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700;margin-top:5px}
+.tag-ok{background:var(--tg);color:var(--teal)}
+.tag-err{background:var(--rg);color:var(--red)}
+.tag-warn{background:var(--ag);color:var(--amber)}
+.res-body{padding:0 14px 14px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.chip{background:var(--s2);border-radius:10px;padding:12px 13px;border:1px solid var(--border)}
+.chip .cl{font-size:9px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--ink3);margin-bottom:3px}
+.chip .cv{font-size:14px;font-weight:600}
+.chip.hi .cv{color:var(--teal)}
+.chip.emp-chip{grid-column:1/-1;background:var(--pg);border-color:rgba(129,140,248,.2)}
+.chip.emp-chip .cv{color:var(--purple)}
+.chip.full{grid-column:1/-1}
+
+.hist-page{padding:18px 14px;flex:1;overflow-y:auto}
+.hist-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.hist-hd h2{font-size:20px;font-weight:800}
+.hist-clr{background:transparent;border:1px solid var(--border2);color:var(--ink3);border-radius:8px;padding:7px 13px;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.hist-clr:hover{color:var(--ink);border-color:var(--ink3)}
+.hi-item{display:flex;align-items:center;gap:11px;padding:13px 14px;background:var(--surface);border-radius:var(--rsm);border:1px solid var(--border);margin-bottom:8px}
+.hi-ic{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.hi-ic.ok{background:var(--tg)}.hi-ic.err{background:var(--rg)}
+.hi-name{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hi-meta{font-size:12px;color:var(--ink2);margin-top:2px}
+.hi-time{margin-left:auto;font-size:11px;color:var(--ink3);font-family:'IBM Plex Mono',monospace;white-space:nowrap;padding-left:8px}
+
+.sobre-page{padding:18px 14px;flex:1;overflow-y:auto}
+.sobre-hero{text-align:center;padding:28px 20px;background:var(--surface);border-radius:var(--r);border:1px solid var(--border);margin-bottom:14px}
+.sobre-logo{font-size:26px;font-weight:800;margin-bottom:4px}
+.sobre-logo span{color:var(--teal)}
+.sobre-ver{font-size:11px;color:var(--ink3);font-family:monospace;margin-bottom:14px}
+.sobre-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:20px;background:var(--tg);color:var(--teal);font-size:12px;font-weight:700}
+.sobre-card{background:var(--surface);border-radius:var(--r);border:1px solid var(--border);padding:16px;margin-bottom:12px}
+.sobre-card h3{font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink3);margin-bottom:12px}
+.sobre-item{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.sobre-item:last-child{border:none;padding-bottom:0}
+.sobre-item .sic{font-size:18px;flex-shrink:0;margin-top:1px}
+.sobre-item strong{display:block;font-size:13px;font-weight:700;margin-bottom:2px}
+.sobre-item span{font-size:12px;color:var(--ink2);line-height:1.5}
+
+.empty-st{text-align:center;padding:60px 20px;color:var(--ink3)}
+.empty-st .ic{font-size:52px;margin-bottom:12px}
+.empty-st p{font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">QR<span>Leitura</span></div>
+  <div class="db-pill"><div class="sdot"></div><span class="db-n" id="hdr-n">0</span>&nbsp;pessoas</div>
+</div>
+
+<div class="tabs">
+  <button class="tab-btn active" id="tb-scan"  onclick="goTab('scan')"><span class="tic">📷</span>Scanner</button>
+  <button class="tab-btn"        id="tb-hist"  onclick="goTab('hist')"><span class="tic">📋</span>Histórico</button>
+  <button class="tab-btn"        id="tb-sobre" onclick="goTab('sobre')"><span class="tic">ℹ️</span>Sobre</button>
+</div>
+
+<!-- SCANNER -->
+<div class="page active" id="pg-scan">
+  <div class="cam-outer" id="cam-outer">
+    <video id="cam-video" autoplay playsinline muted></video>
+    <canvas id="cam-canvas"></canvas>
+
+    <div class="cam-idle" id="cam-idle">
+      <div class="big">📷</div>
+      <p>Clique em <strong>Iniciar câmera</strong><br>para escanear QR Codes</p>
+    </div>
+    <div class="scan-frame" id="scan-frame">
+      <div class="corner c-tl"></div><div class="corner c-tr"></div>
+      <div class="corner c-bl"></div><div class="corner c-br"></div>
+      <div class="scan-line"></div>
+    </div>
+    <div class="flash" id="flash"></div>
+    <div class="mode-tag" id="mode-tag" style="display:none"></div>
+  </div>
+
+  <div class="cam-status" id="cam-status">⏸ Câmera desligada</div>
+  <div class="err-msg" id="err-msg"></div>
+
+  <div class="cam-ctrl">
+    <button class="cbtn prim" id="btn-start" onclick="startCam()">▶ Iniciar câmera</button>
+    <button class="cbtn sec" id="btn-flip" style="display:none" onclick="flipCam()" title="Virar câmera">🔄</button>
+    <button class="cbtn sec" id="btn-stop" style="display:none" onclick="stopCam()" title="Parar">⏹</button>
+  </div>
+
+  <div class="srch-wrap">
+    <div class="srch-row">
+      <input id="srch" placeholder="Buscar por nome ou CPF..." onkeydown="if(event.key==='Enter')buscar()">
+      <button class="srch-btn" onclick="buscar()">Buscar</button>
+    </div>
+  </div>
+
+  <div class="res-wrap">
+    <div class="res-card" id="res-card">
+      <div style="padding:24px;text-align:center;color:var(--ink3);font-size:13px;line-height:1.6">
+        Nenhuma leitura ainda.<br>Use a câmera ou busque pelo nome.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- HISTÓRICO -->
+<div class="page hist-page" id="pg-hist">
+  <div class="hist-hd"><h2>Histórico</h2><button class="hist-clr" onclick="clearHist()">Limpar</button></div>
+  <div id="hist-list"></div>
+</div>
+
+<!-- SOBRE -->
+<div class="page sobre-page" id="pg-sobre">
+  <div class="sobre-hero">
+    <div class="sobre-logo">QR<span>Leitura</span></div>
+    <div class="sobre-ver">v2.3 · Câmera corrigida</div>
+    <div class="sobre-pill"><div class="sdot"></div> Sistema ativo</div>
+  </div>
+  <div class="sobre-card">
+    <h3>Banco de dados</h3>
+    <div style="background:var(--s2);border-radius:10px;padding:12px 14px;border:1px solid var(--border);display:flex;align-items:center;gap:10px">
+      <div class="sdot" style="width:8px;height:8px;flex-shrink:0"></div>
+      <div><div style="font-size:13px;font-weight:700;color:var(--teal)" id="sobre-cnt">—</div><div style="font-size:12px;color:var(--ink2)">Sincronizado via localStorage (mesma aba/dispositivo)</div></div>
+    </div>
+  </div>
+  <div class="sobre-card">
+    <h3>Como usar</h3>
+    <div class="sobre-item"><span class="sic">1️⃣</span><div><strong>Abrir CadastroBase</strong><span>Cadastre pessoas e empresas no mesmo dispositivo</span></div></div>
+    <div class="sobre-item"><span class="sic">2️⃣</span><div><strong>Gerar QR Code</strong><span>Clique em "📱 QR" em cada pessoa</span></div></div>
+    <div class="sobre-item"><span class="sic">3️⃣</span><div><strong>Escanear</strong><span>Inicie a câmera e aponte para o QR Code</span></div></div>
+    <div class="sobre-item"><span class="sic">🔍</span><div><strong>Busca manual</strong><span>Digite nome ou CPF no campo abaixo da câmera</span></div></div>
+  </div>
+  <div class="sobre-card">
+    <h3>Instalar como app</h3>
+    <div class="sobre-item"><span class="sic">🤖</span><div><strong>Android (Chrome)</strong><span>Menu ⋮ → "Adicionar à tela inicial"</span></div></div>
+    <div class="sobre-item"><span class="sic">🍎</span><div><strong>iPhone (Safari)</strong><span>Compartilhar → "Adicionar à Tela de Início"</span></div></div>
+    <div class="sobre-item"><span class="sic">💻</span><div><strong>PC (Chrome/Edge)</strong><span>Ícone ⊕ na barra de endereço → Instalar</span></div></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ════════════════════════════════════════
+   BANCO
+════════════════════════════════════════ */
+const DB_KEY='cadastrobase_v2';
+function getDB(){try{return JSON.parse(localStorage.getItem(DB_KEY))||{pessoas:[],empresas:[],vinculos:[]}}catch(e){return{pessoas:[],empresas:[],vinculos:[]}}}
+function updHdr(){const db=getDB();document.getElementById('hdr-n').textContent=db.pessoas.length;const el=document.getElementById('sobre-cnt');if(el)el.textContent=db.pessoas.length+' pessoa(s) · '+db.empresas.length+' empresa(s)'}
+window.addEventListener('storage',e=>{if(e.key===DB_KEY)updHdr()});
+updHdr();setInterval(updHdr,5000);
+
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+
+/* ════════════════════════════════════════
+   TABS
+════════════════════════════════════════ */
+function goTab(t){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('pg-'+t).classList.add('active');
+  document.getElementById('tb-'+t).classList.add('active');
+  if(t==='hist')renderHist();
+  if(t==='sobre')updHdr();
+}
+
+/* ════════════════════════════════════════
+   CÂMERA — REESCRITA COMPLETA
+   Usa BarcodeDetector (nativo, rápido) quando disponível,
+   cai para jsQR (canvas) como fallback universal.
+   Bug corrigido: canvas recebe dimensões REAIS do vídeo
+   antes de qualquer leitura.
+════════════════════════════════════════ */
+const video   = document.getElementById('cam-video');
+const canvas  = document.getElementById('cam-canvas');
+const ctx     = canvas.getContext('2d', {willReadFrequently:true, alpha:false});
+
+let stream      = null;
+let rafId       = null;
+let facingMode  = 'environment';
+let lastRaw     = '';
+let lastTs      = 0;
+let isScanning  = false;
+let useNative   = false;   // BarcodeDetector disponível?
+let detector    = null;
+
+// Detecta BarcodeDetector (Chrome Android, Chrome desktop 88+)
+if ('BarcodeDetector' in window) {
+  BarcodeDetector.getSupportedFormats().then(fmts => {
+    if (fmts.includes('qr_code')) {
+      detector  = new BarcodeDetector({ formats: ['qr_code'] });
+      useNative = true;
+      console.log('✅ BarcodeDetector nativo disponível');
+    }
+  }).catch(() => {});
+}
+
+function setStatus(txt){ document.getElementById('cam-status').textContent = txt; }
+function showErr(msg){ const e=document.getElementById('err-msg'); e.textContent=msg; e.classList.add('on'); }
+function hideErr(){ document.getElementById('err-msg').classList.remove('on'); }
+function setModeTag(txt){ const m=document.getElementById('mode-tag'); m.textContent=txt; m.style.display=txt?'block':'none'; }
+
+async function startCam(){
+  hideErr();
+  const btn = document.getElementById('btn-start');
+  btn.textContent = '⏳ Aguardando...';
+  btn.disabled = true;
+  setStatus('🔄 Solicitando câmera...');
+
+  if(!navigator.mediaDevices?.getUserMedia){
+    showErr('❌ Câmera não suportada.\nUse Chrome, Firefox ou Safari modernos.\nO site precisa ser HTTPS ou localhost.');
+    setStatus('❌ Câmera não suportada');
+    resetBtn(); return;
+  }
+
+  try{
+    if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      video:{
+        facingMode:{ideal:facingMode},
+        width:{ideal:1280}, height:{ideal:720},
+        frameRate:{ideal:30}
+      },
+      audio:false
+    });
+
+    video.srcObject = stream;
+
+    // Espera DOIS eventos para garantir que temos dimensões reais
+    await new Promise((resolve,reject)=>{
+      const timeout = setTimeout(()=>reject(new Error('timeout')), 8000);
+      const done = ()=>{ clearTimeout(timeout); resolve(); };
+      if(video.readyState >= 2){ done(); return; }
+      video.addEventListener('loadeddata', done, {once:true});
+      video.addEventListener('error', reject, {once:true});
+    });
+
+    await video.play();
+
+    // ════ PONTO CRÍTICO: define canvas com pixels REAIS do vídeo ════
+    // NÃO usa clientWidth/offsetWidth — usa videoWidth/videoHeight
+    const W = video.videoWidth  || 640;
+    const H = video.videoHeight || 480;
+    canvas.width  = W;
+    canvas.height = H;
+    console.log(`📹 Vídeo: ${W}x${H} | Canvas: ${canvas.width}x${canvas.height}`);
+
+    // Atualiza canvas se a resolução mudar (ex: zoom do SO)
+    video.addEventListener('resize', ()=>{
+      if(video.videoWidth>0 && (canvas.width!==video.videoWidth || canvas.height!==video.videoHeight)){
+        canvas.width  = video.videoWidth;
+        canvas.height = video.videoHeight;
+        console.log(`📹 Resize: ${canvas.width}x${canvas.height}`);
+      }
+    });
+
+    // Mostra UI
+    video.style.display = 'block';
+    document.getElementById('cam-idle').style.display    = 'none';
+    document.getElementById('scan-frame').classList.add('on');
+    btn.style.display = 'none';
+    document.getElementById('btn-flip').style.display = 'inline-flex';
+    document.getElementById('btn-stop').style.display = 'inline-flex';
+    setStatus('🟢 Aponte o QR Code para a câmera');
+    setModeTag(useNative ? '⚡ nativo' : '🔬 jsQR');
+
+    isScanning = true;
+    scan();
+
+  }catch(err){
+    resetBtn();
+    let msg = '';
+    if(err.name==='NotAllowedError'||err.name==='PermissionDeniedError'){
+      msg='⚠ Permissão de câmera negada.\n\n• PC: clique no 🔒 na barra de endereço → Câmera → Permitir\n• Android: Configurações → Apps → Navegador → Permissões → Câmera\n• iPhone: Ajustes → Safari → Câmera → Permitir';
+    }else if(err.name==='NotFoundError'){
+      msg='❌ Câmera não encontrada.\nVerifique se há uma webcam conectada.';
+    }else if(err.name==='NotReadableError'){
+      msg='❌ Câmera em uso por outro programa.\nFeche outros apps/abas e tente novamente.';
+    }else if(err.name==='OverconstrainedError'){
+      facingMode='user'; startCam(); return;
+    }else if(err.message==='timeout'){
+      msg='❌ Câmera demorou muito para responder.\nTente recarregar a página.';
+    }else{
+      msg='❌ Erro: '+err.name+' — '+err.message;
+    }
+    showErr(msg);
+    setStatus('❌ Falha ao acessar câmera');
+    console.error('Camera:', err.name, err.message);
+  }
+}
+
+function resetBtn(){
+  const b=document.getElementById('btn-start');
+  b.textContent='▶ Iniciar câmera'; b.disabled=false; b.style.display='inline-flex';
+}
+
+function stopCam(){
+  isScanning=false;
+  if(rafId){cancelAnimationFrame(rafId);rafId=null}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  video.srcObject=null; video.style.display='none';
+  document.getElementById('cam-idle').style.display='flex';
+  document.getElementById('scan-frame').classList.remove('on');
+  document.getElementById('btn-flip').style.display='none';
+  document.getElementById('btn-stop').style.display='none';
+  setModeTag('');
+  resetBtn(); setStatus('⏸ Câmera desligada');
+}
+
+async function flipCam(){
+  facingMode = facingMode==='environment'?'user':'environment';
+  stopCam();
+  await new Promise(r=>setTimeout(r,300));
+  startCam();
+}
+
+/* ════ LOOP DE LEITURA ════
+   Dois caminhos:
+   1. BarcodeDetector nativo (rápido, sem canvas)
+   2. jsQR com canvas (universal, mais lento)
+*/
+function scan(){
+  if(!isScanning) return;
+
+  if(video.readyState < 2 || video.paused){
+    // Vídeo ainda não pronto, tenta de novo no próximo frame
+    rafId = requestAnimationFrame(scan);
+    return;
+  }
+
+  if(useNative && detector){
+    // ── Caminho 1: BarcodeDetector (opera diretamente no elemento video) ──
+    detector.detect(video).then(codes=>{
+      if(codes.length>0){
+        const raw = codes[0].rawValue;
+        const now = Date.now();
+        if(raw!==lastRaw || now-lastTs>3000){
+          lastRaw=raw; lastTs=now;
+          doFlash('ok-f'); vibrate(60);
+          autenticar(raw);
+        }
+      }
+      if(isScanning) rafId=requestAnimationFrame(scan);
+    }).catch(()=>{
+      // Se BarcodeDetector falhar, muda para jsQR
+      useNative=false;
+      setModeTag('🔬 jsQR');
+      if(isScanning) rafId=requestAnimationFrame(scan);
+    });
+
+  }else{
+    // ── Caminho 2: jsQR com canvas ──
+    // Verifica se canvas tem dimensão real antes de desenhar
+    if(canvas.width < 2 || canvas.height < 2){
+      // Canvas ainda sem tamanho — corrige agora
+      if(video.videoWidth > 0){
+        canvas.width  = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+      rafId = requestAnimationFrame(scan);
+      return;
+    }
+
+    // Redimensiona canvas se vídeo mudou
+    if(canvas.width!==video.videoWidth && video.videoWidth>0){
+      canvas.width  = video.videoWidth;
+      canvas.height = video.videoHeight;
+    }
+
+    try{
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      // Chama jsQR — se imageData.data.length for 0, algo está errado
+      if(imgData.data.length < 4){
+        rafId = requestAnimationFrame(scan);
+        return;
+      }
+
+      const code = jsQR(imgData.data, imgData.width, imgData.height, {
+        inversionAttempts: 'attemptBoth'
+      });
+
+      if(code && code.data){
+        const now=Date.now();
+        if(code.data!==lastRaw || now-lastTs>3000){
+          lastRaw=code.data; lastTs=now;
+          doFlash('ok-f'); vibrate(60);
+          autenticar(code.data);
+        }
+      }
+    }catch(e){
+      console.warn('jsQR erro:', e.message);
+    }
+
+    rafId = requestAnimationFrame(scan);
+  }
+}
+
+function doFlash(cls){
+  const f=document.getElementById('flash');
+  f.className='flash '+cls+' on';
+  setTimeout(()=>f.className='flash',350);
+}
+function vibrate(ms){ if(navigator.vibrate) navigator.vibrate(ms); }
+
+/* ════════════════════════════════════════
+   BUSCA MANUAL — caminho direto sem JSON.parse
+════════════════════════════════════════ */
+function buscar(){
+  const v=document.getElementById('srch').value.trim();
+  if(!v) return;
+
+  const db  = getDB();
+  const q   = v.toLowerCase();
+  const qd  = v.replace(/\D/g,'');
+
+  const pessoa = db.pessoas.find(p=>
+    p.nome.toLowerCase().includes(q) ||
+    (qd.length>=3 && p.cpf.replace(/\D/g,'').includes(qd))
+  );
+
+  if(!pessoa){
+    doFlash('err-f');
+    showRes('err','✕','Não encontrado',`"${esc(v)}" não consta no banco`,'tag-err');
+    addHist(null,'Não encontrado',false);
+    return;
+  }
+
+  const vinc = db.vinculos.find(vl=>vl.pessoaId===pessoa.id);
+  const emp  = vinc ? db.empresas.find(e=>e.id===vinc.empresaId) : null;
+  showResOk(pessoa,emp,'busca');
+  addHist(pessoa,emp?emp.nome:'',true);
+  updHdr();
+  document.getElementById('srch').value='';
+}
+
+/* ════════════════════════════════════════
+   AUTENTICAÇÃO VIA QR CODE
+════════════════════════════════════════ */
+function autenticar(raw){
+  const db=getDB();
+  let pessoa=null, method='qr';
+
+  // Tenta JSON (nosso QR Code) — suporta schema v2 (campos longos) e v2 compacto (v:2)
+  try{
+    const d=JSON.parse(raw);
+    // Schema longo: {schema, token, id, ...}
+    // Schema compacto: {v:2, tk, id, ...}
+    const token = d.token || d.tk;
+    const id    = d.id;
+    const schema= d.schema || (d.v===2 ? 'cadastrobase_v2' : null);
+
+    if(schema==='cadastrobase_v2' && token && id){
+      const cand=db.pessoas.find(p=>p.id===id);
+      if(cand && cand.token===token){
+        pessoa=cand; method='token_ok';
+      }else if(cand && cand.token!==token){
+        doFlash('err-f'); vibrate([40,40,80]);
+        showRes('warn','🔒','Token inválido','QR Code desatualizado ou adulterado','tag-warn');
+        addHist(null,'Token inválido',false); return;
+      }else if(!cand){
+        const nome=d.nome||d.nm||'desconhecido';
+        doFlash('err-f'); vibrate([40,40,80]);
+        showRes('warn','👤','Não encontrado',`"${esc(nome)}" foi removido do banco`,'tag-warn');
+        addHist(null,nome+' (removido)',false); return;
+      }
+    }
+  }catch(e){ /* não é JSON, busca textual */ }
+
+  // Fallback: busca textual
+  if(!pessoa){
+    const q=raw.trim().toLowerCase();
+    const qd=raw.replace(/\D/g,'');
+    pessoa=db.pessoas.find(p=>
+      p.nome.toLowerCase().includes(q)||
+      (qd.length>=3 && p.cpf.replace(/\D/g,'').includes(qd))
+    )||null;
+  }
+
+  if(!pessoa){
+    doFlash('err-f'); vibrate([40,40,80]);
+    showRes('err','✕','Não encontrado',`"${esc(raw.slice(0,50))}" não consta no banco`,'tag-err');
+    addHist(null,'Não encontrado',false); return;
+  }
+
+  const vinc=db.vinculos.find(v=>v.pessoaId===pessoa.id);
+  const emp=vinc?db.empresas.find(e=>e.id===vinc.empresaId):null;
+  doFlash('ok-f');
+  showResOk(pessoa,emp,method);
+  addHist(pessoa,emp?emp.nome:'',true);
+  updHdr();
+}
+
+/* ════════════════════════════════════════
+   RESULTADO
+════════════════════════════════════════ */
+function showResOk(p,emp,method){
+  const c=document.getElementById('res-card');
+  const lbl = method==='token_ok'?'🔐 Token verificado' : method==='busca'?'🔍 Busca por nome/CPF' : '📋 Identificado';
+  c.className='res-card ok';
+  c.innerHTML=`
+    <div class="res-hero">
+      <div class="res-icon">✓</div>
+      <div style="position:relative;min-width:0">
+        <div class="res-name">${esc(p.nome)}</div>
+        <div class="res-sub">Autenticado com sucesso</div>
+        <div class="auth-tag tag-ok">${lbl}</div>
+      </div>
+    </div>
+    <div class="res-body">
+      <div class="chip hi"><div class="cl">Setor</div><div class="cv">${esc(p.setor||'—')}</div></div>
+      <div class="chip"><div class="cl">CPF</div><div class="cv" style="font-size:12px;font-family:'IBM Plex Mono',monospace">${esc(p.cpf||'—')}</div></div>
+      ${p.email?`<div class="chip full"><div class="cl">Email</div><div class="cv" style="font-size:12.5px">${esc(p.email)}</div></div>`:''}
+      ${emp?`<div class="chip emp-chip"><div class="cl">Empresa</div><div class="cv">${esc(emp.nome)}${emp.setor?' · '+esc(emp.setor):''}</div></div>`:''}
+    </div>`;
+  void c.offsetWidth; c.classList.add('show');
+}
+
+function showRes(cardCls,icon,title,sub,tagCls){
+  const c=document.getElementById('res-card');
+  c.className='res-card '+cardCls;
+  c.innerHTML=`<div class="res-hero"><div class="res-icon">${icon}</div><div style="position:relative"><div class="res-name" style="font-size:18px">${esc(title)}</div><div class="res-sub">${esc(sub)}</div><div class="auth-tag ${tagCls}">⚠ Falha</div></div></div>`;
+  void c.offsetWidth; c.classList.add('show');
+}
+
+/* ════════════════════════════════════════
+   HISTÓRICO
+════════════════════════════════════════ */
+let scanHistory=JSON.parse(localStorage.getItem('qrl_hist')||'[]');
+function addHist(p,extra,ok){
+  scanHistory.unshift({nome:p?p.nome:'—',setor:p?p.setor:'',extra,ok,time:new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})});
+  if(scanHistory.length>50)scanHistory=scanHistory.slice(0,50);
+  localStorage.setItem('qrl_hist',JSON.stringify(scanHistory));
+  if(document.getElementById('pg-hist').classList.contains('active'))renderHist();
+}
+function renderHist(){
+  const el=document.getElementById('hist-list');
+  if(!scanHistory.length){el.innerHTML='<div class="empty-st"><div class="ic">📋</div><p>Nenhuma leitura ainda.<br>Escaneie um QR Code ou use a busca.</p></div>';return}
+  el.innerHTML=scanHistory.map(h=>`
+    <div class="hi-item">
+      <div class="hi-ic ${h.ok?'ok':'err'}">${h.ok?'✓':'✕'}</div>
+      <div style="min-width:0;flex:1">
+        <div class="hi-name">${esc(h.nome)}</div>
+        <div class="hi-meta">${esc([h.setor,h.extra].filter(Boolean).join(' · ')||'—')}</div>
+      </div>
+      <div class="hi-time">${h.time}</div>
+    </div>`).join('');
+}
+function clearHist(){scanHistory=[];localStorage.removeItem('qrl_hist');renderHist()}
+
+// Init
+renderHist();
+</script>
+</body>
+</html>
